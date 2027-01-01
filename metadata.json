@@ -1,0 +1,6 @@
+{
+  "name": "Meridian Signal Desk",
+  "description": "Telegram trading bot control panel with real-time Forex, Commodities, and Crypto buy/sell signals, risk management tools, push alerts, and premium subscription checkout.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

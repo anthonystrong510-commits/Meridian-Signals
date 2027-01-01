@@ -1,0 +1,160 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized administrator registry document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160, "description": "Verified administrator email." },
+        "role": { "type": "string", "enum": ["admin"], "description": "Administrative role." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "BotConfig": {
+      "title": "BotConfig",
+      "description": "Admin-only Telegram bot token, chat IDs, webhook URL, and message template configuration.",
+      "type": "object",
+      "properties": {
+        "botToken": { "type": "string", "maxLength": 200 },
+        "defaultChatId": { "type": "string", "maxLength": 64 },
+        "vipChatId": { "type": "string", "maxLength": 64 },
+        "webhookUrl": { "type": "string", "maxLength": 300 },
+        "messageTemplate": { "type": "string", "maxLength": 1500 },
+        "botUsername": { "type": "string", "maxLength": 100 },
+        "autoBroadcast": { "type": "boolean" },
+        "botConnected": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["botToken", "defaultChatId", "vipChatId", "webhookUrl", "messageTemplate", "botUsername", "autoBroadcast", "botConnected", "updatedBy", "updatedAt"]
+    },
+    "Signal": {
+      "title": "Signal",
+      "description": "Real-time trading signal across Forex, Commodities, and Crypto markets.",
+      "type": "object",
+      "properties": {
+        "symbol": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9/\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 64 },
+        "market": { "type": "string", "enum": ["forex", "commodities", "crypto"] },
+        "action": { "type": "string", "enum": ["BUY", "SELL", "NEUTRAL"] },
+        "entryPrice": { "type": "number" },
+        "stopLoss": { "type": "number" },
+        "tp1": { "type": "number" },
+        "tp2": { "type": "number" },
+        "tp3": { "type": "number" },
+        "riskReward": { "type": "number" },
+        "confidence": { "type": "number" },
+        "timeframe": { "type": "string", "enum": ["15m", "1H", "4H", "1D"] },
+        "rationale": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["active", "hit_tp", "stopped", "closed"] },
+        "pipsResult": { "type": "number" },
+        "source": { "type": "string", "enum": ["auto", "admin"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["symbol", "displayName", "market", "action", "entryPrice", "stopLoss", "tp1", "tp2", "tp3", "riskReward", "confidence", "timeframe", "rationale", "status", "pipsResult", "source", "createdBy", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Subscriber profile containing private email, Telegram chat binding, alert preferences, and subscription tier.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "telegramChatId": { "type": "string", "maxLength": 64 },
+        "plan": { "type": "string", "enum": ["free", "pro", "institutional"] },
+        "notificationsEnabled": { "type": "boolean" },
+        "soundPreset": { "type": "string", "enum": ["chime", "ping", "pulse", "silent"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "telegramChatId", "plan", "notificationsEnabled", "soundPreset", "createdAt", "updatedAt"]
+    },
+    "AlertRule": {
+      "title": "AlertRule",
+      "description": "User-configured custom push notification trigger for a trading instrument.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "symbol": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9/\\-]+$" },
+        "market": { "type": "string", "enum": ["forex", "commodities", "crypto"] },
+        "condition": { "type": "string", "enum": ["any_signal", "high_confidence", "rsi_extreme", "price_cross"] },
+        "threshold": { "type": "number" },
+        "channel": { "type": "string", "enum": ["push", "telegram", "both"] },
+        "sound": { "type": "string", "enum": ["chime", "ping", "pulse", "silent"] },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "symbol", "market", "condition", "threshold", "channel", "sound", "enabled", "createdAt", "updatedAt"]
+    },
+    "PushCampaign": {
+      "title": "PushCampaign",
+      "description": "Admin-dispatched custom push alert campaign.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 120 },
+        "message": { "type": "string", "maxLength": 500 },
+        "market": { "type": "string", "enum": ["all", "forex", "commodities", "crypto"] },
+        "audience": { "type": "string", "enum": ["all", "premium", "free"] },
+        "urgency": { "type": "string", "enum": ["standard", "urgent"] },
+        "sound": { "type": "string", "enum": ["chime", "ping", "pulse", "silent"] },
+        "sentCount": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "market", "audience", "urgency", "sound", "sentCount", "createdBy", "createdAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Subscription payment gateway checkout record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "maxLength": 160 },
+        "plan": { "type": "string", "enum": ["pro", "institutional"] },
+        "billingCycle": { "type": "string", "enum": ["monthly", "quarterly", "annual"] },
+        "amountUsd": { "type": "number" },
+        "gateway": { "type": "string", "enum": ["stripe", "paypal", "crypto"] },
+        "status": { "type": "string", "enum": ["pending", "completed", "failed", "refunded"] },
+        "referenceId": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "plan", "billingCycle", "amountUsd", "gateway", "status", "referenceId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Registry of verified administrator accounts."
+    },
+    "/bot_config/{configId}": {
+      "schema": { "$ref": "#/entities/BotConfig" },
+      "description": "Admin-only Telegram bot token and chat configuration."
+    },
+    "/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/Signal" },
+      "description": "Broadcasted trading signals across Forex, Commodities, and Crypto."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles, Telegram bindings, preferences, and subscription tiers."
+    },
+    "/alert_rules/{ruleId}": {
+      "schema": { "$ref": "#/entities/AlertRule" },
+      "description": "Per-user custom push notification rules."
+    },
+    "/push_campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/PushCampaign" },
+      "description": "Admin-dispatched push alert campaigns."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Subscription payment gateway checkout receipts."
+    }
+  }
+}

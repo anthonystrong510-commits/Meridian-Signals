@@ -1,0 +1,315 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net — default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Global Security Primitives ----------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'muokltd@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // ---------- Validation Blueprints ----------
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.role is string && data.role == 'admin' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBotConfig(data) {
+      return data.keys().hasAll([
+          'botToken', 'defaultChatId', 'vipChatId', 'webhookUrl',
+          'messageTemplate', 'botUsername', 'autoBroadcast', 'botConnected',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'botToken', 'defaultChatId', 'vipChatId', 'webhookUrl',
+          'messageTemplate', 'botUsername', 'autoBroadcast', 'botConnected',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.botToken is string && data.botToken.size() <= 200 &&
+        data.defaultChatId is string && data.defaultChatId.size() <= 64 &&
+        data.vipChatId is string && data.vipChatId.size() <= 64 &&
+        data.webhookUrl is string && data.webhookUrl.size() <= 300 &&
+        data.messageTemplate is string && data.messageTemplate.size() <= 1500 &&
+        data.botUsername is string && data.botUsername.size() <= 100 &&
+        data.autoBroadcast is bool &&
+        data.botConnected is bool &&
+        data.updatedBy is string && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSignal(data) {
+      return data.keys().hasAll([
+          'symbol', 'displayName', 'market', 'action', 'entryPrice', 'stopLoss',
+          'tp1', 'tp2', 'tp3', 'riskReward', 'confidence', 'timeframe',
+          'rationale', 'status', 'pipsResult', 'source', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'symbol', 'displayName', 'market', 'action', 'entryPrice', 'stopLoss',
+          'tp1', 'tp2', 'tp3', 'riskReward', 'confidence', 'timeframe',
+          'rationale', 'status', 'pipsResult', 'source', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 24 &&
+        data.symbol.matches('^[A-Z0-9/\\-]+$') &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64 &&
+        data.market in ['forex', 'commodities', 'crypto'] &&
+        data.action in ['BUY', 'SELL', 'NEUTRAL'] &&
+        data.entryPrice is number && data.entryPrice >= 0 &&
+        data.stopLoss is number && data.stopLoss >= 0 &&
+        data.tp1 is number && data.tp1 >= 0 &&
+        data.tp2 is number && data.tp2 >= 0 &&
+        data.tp3 is number && data.tp3 >= 0 &&
+        data.riskReward is number && data.riskReward >= 0 && data.riskReward <= 100 &&
+        data.confidence is number && data.confidence >= 0 && data.confidence <= 100 &&
+        data.timeframe in ['15m', '1H', '4H', '1D'] &&
+        data.rationale is string && data.rationale.size() <= 600 &&
+        data.status in ['active', 'hit_tp', 'stopped', 'closed'] &&
+        data.pipsResult is number &&
+        data.source in ['auto', 'admin'] &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'telegramChatId', 'plan',
+          'notificationsEnabled', 'soundPreset', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'telegramChatId', 'plan',
+          'notificationsEnabled', 'soundPreset', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() <= 80 &&
+        data.telegramChatId is string && data.telegramChatId.size() <= 64 &&
+        data.plan in ['free', 'pro', 'institutional'] &&
+        data.notificationsEnabled is bool &&
+        data.soundPreset in ['chime', 'ping', 'pulse', 'silent'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAlertRule(data) {
+      return data.keys().hasAll([
+          'userId', 'symbol', 'market', 'condition', 'threshold',
+          'channel', 'sound', 'enabled', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'symbol', 'market', 'condition', 'threshold',
+          'channel', 'sound', 'enabled', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 24 &&
+        data.symbol.matches('^[A-Z0-9/\\-]+$') &&
+        data.market in ['forex', 'commodities', 'crypto'] &&
+        data.condition in ['any_signal', 'high_confidence', 'rsi_extreme', 'price_cross'] &&
+        data.threshold is number &&
+        data.channel in ['push', 'telegram', 'both'] &&
+        data.sound in ['chime', 'ping', 'pulse', 'silent'] &&
+        data.enabled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPushCampaign(data) {
+      return data.keys().hasAll([
+          'title', 'message', 'market', 'audience', 'urgency',
+          'sound', 'sentCount', 'createdBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'message', 'market', 'audience', 'urgency',
+          'sound', 'sentCount', 'createdBy', 'createdAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+        data.market in ['all', 'forex', 'commodities', 'crypto'] &&
+        data.audience in ['all', 'premium', 'free'] &&
+        data.urgency in ['standard', 'urgent'] &&
+        data.sound in ['chime', 'ping', 'pulse', 'silent'] &&
+        data.sentCount is number && data.sentCount >= 0 &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll([
+          'userId', 'userEmail', 'plan', 'billingCycle', 'amountUsd',
+          'gateway', 'status', 'referenceId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'userEmail', 'plan', 'billingCycle', 'amountUsd',
+          'gateway', 'status', 'referenceId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.userEmail is string && data.userEmail.size() <= 160 &&
+        data.plan in ['pro', 'institutional'] &&
+        data.billingCycle in ['monthly', 'quarterly', 'annual'] &&
+        data.amountUsd is number && data.amountUsd > 0 && data.amountUsd <= 50000 &&
+        data.gateway in ['stripe', 'paypal', 'crypto'] &&
+        data.status in ['pending', 'completed', 'failed', 'refunded'] &&
+        data.referenceId is string && data.referenceId.size() >= 1 && data.referenceId.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---------- Collections ----------
+
+    // Admins registry
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) && isValidAdminRecord(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(uid) && isValidAdminRecord(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // Admin-only Telegram Bot Token & Chat ID config
+    match /bot_config/{configId} {
+      allow get: if isAdmin() && isValidId(configId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(configId) && isValidBotConfig(incoming()) &&
+        incoming().updatedBy == request.auth.uid && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(configId) && isValidBotConfig(incoming()) &&
+        incoming().updatedBy == request.auth.uid && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    // Trading signals (readable by all users, authored strictly by admins)
+    match /signals/{signalId} {
+      allow get: if isValidId(signalId);
+      allow list: if resource.data.market in ['forex', 'commodities', 'crypto'];
+      allow create: if isAdmin() && isValidId(signalId) && isValidSignal(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(signalId) && isValidSignal(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'action', 'entryPrice', 'stopLoss', 'tp1', 'tp2', 'tp3',
+          'riskReward', 'confidence', 'timeframe', 'rationale',
+          'status', 'pipsResult', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(signalId);
+    }
+
+    // User profiles (PII-isolated)
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(uid) && isOwner(uid) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().plan == 'free' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(uid) && isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'telegramChatId', 'notificationsEnabled', 'soundPreset', 'updatedAt'
+          ])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'telegramChatId', 'plan', 'notificationsEnabled', 'soundPreset', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // Custom push notification rules
+    match /alert_rules/{ruleId} {
+      allow get: if isSignedIn() && isValidId(ruleId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(ruleId) && isValidAlertRule(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(ruleId) && isValidAlertRule(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().userId == request.auth.uid || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'condition', 'threshold', 'channel', 'sound', 'enabled', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(ruleId) && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // Admin push alert campaigns
+    match /push_campaigns/{campaignId} {
+      allow get: if isSignedIn() && isValidId(campaignId);
+      allow list: if isSignedIn() && resource.data.audience in ['all', 'premium', 'free'];
+      allow create: if isAdmin() && isValidId(campaignId) && isValidPushCampaign(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(campaignId) && isValidPushCampaign(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['sentCount']);
+      allow delete: if isAdmin() && isValidId(campaignId);
+    }
+
+    // Subscription payment gateway receipts
+    match /payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(paymentId) && isValidPaymentRecord(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().userEmail == request.auth.token.email &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(paymentId) && isValidPaymentRecord(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().userEmail == existing().userEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(paymentId);
+    }
+  }
+}
