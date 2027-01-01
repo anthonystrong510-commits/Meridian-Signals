@@ -366,6 +366,16 @@ async function editOrSendTelegramMessage(
   });
 }
 
+const TELEGRAM_SECRET_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
+
+function normalizeTelegramWebhookSecret(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (TELEGRAM_SECRET_PATTERN.test(trimmed)) return trimmed;
+  // Deterministically derive a Telegram-safe secret ([A-Za-z0-9_-], 43 chars) when env value contains disallowed characters
+  return crypto.createHash('sha256').update(trimmed).digest('base64url');
+}
+
 function verifyWebhookSecret(provided: string | undefined, expected: string): boolean {
   if (!expected) return true;
   if (!provided) return false;
@@ -681,7 +691,9 @@ export function createApiApp() {
 
     // Store in memory for non-serverless runtimes
     telegramConfig.botToken = activeToken.trim();
-    const secretToUse = process.env.TELEGRAM_WEBHOOK_SECRET || telegramConfig.webhookSecret || '';
+    const secretToUse = normalizeTelegramWebhookSecret(
+      process.env.TELEGRAM_WEBHOOK_SECRET || telegramConfig.webhookSecret
+    );
     const webhookBody: Record<string, unknown> = {
       url,
       allowed_updates: ['message', 'callback_query'],
@@ -787,7 +799,9 @@ export function createApiApp() {
 
   // Public Telegram Bot API webhook endpoint
   app.post('/api/telegram/webhook', asyncRoute(async (req, res) => {
-    const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET || telegramConfig.webhookSecret;
+    const expectedSecret = normalizeTelegramWebhookSecret(
+      process.env.TELEGRAM_WEBHOOK_SECRET || telegramConfig.webhookSecret
+    );
     const providedSecret = req.headers['x-telegram-bot-api-secret-token'];
     const headerStr = Array.isArray(providedSecret) ? providedSecret[0] : providedSecret;
     if (!verifyWebhookSecret(headerStr, expectedSecret)) {
