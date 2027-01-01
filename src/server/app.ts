@@ -77,7 +77,7 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedUser | nu
   const apiKey = resolveFirebaseWebApiKey();
   if (!apiKey) return null;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7000);
+  const timeout = setTimeout(() => controller.abort(), 4500);
   try {
     const res = await fetch(
       `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
@@ -106,52 +106,82 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedUser | nu
   }
 }
 
+function asyncRoute(
+  handler: (req: AuthedRequest, res: Response, next: NextFunction) => Promise<void> | void
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(handler(req as AuthedRequest, res, next)).catch(next);
+  };
+}
+
 async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
+  try {
+    const header = req.headers.authorization || '';
+    if (!header.startsWith('Bearer ')) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const token = header.slice('Bearer '.length).trim();
+    if (!token) {
+      res.status(401).json({ error: 'Authentication token missing.' });
+      return;
+    }
+    const decoded = await verifyFirebaseIdToken(token);
+    if (!decoded) {
+      res.status(401).json({ error: 'Invalid or expired sign-in token.' });
+      return;
+    }
+    req.user = decoded;
+    next();
+  } catch (err) {
+    next(err);
   }
-  const token = header.slice('Bearer '.length).trim();
-  if (!token) {
-    res.status(401).json({ error: 'Authentication token missing.' });
-    return;
-  }
-  const decoded = await verifyFirebaseIdToken(token);
-  if (!decoded) {
-    res.status(401).json({ error: 'Invalid or expired sign-in token.' });
-    return;
-  }
-  req.user = decoded;
-  next();
 }
 
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
-  void requireAuth(req, res, () => {
-    if (!req.user || req.user.email_verified !== true || req.user.email !== ADMIN_EMAIL) {
-      res.status(403).json({ error: 'Administrator privileges required.' });
-      return;
-    }
-    next();
-  });
+  Promise.resolve(
+    requireAuth(req, res, () => {
+      if (!req.user || req.user.email_verified !== true || req.user.email !== ADMIN_EMAIL) {
+        res.status(403).json({ error: 'Administrator privileges required.' });
+        return;
+      }
+      next();
+    })
+  ).catch(next);
 }
+
+const TELEGRAM_TOKEN_PATTERN = /^[0-9]{5,16}:[A-Za-z0-9_-]{20,100}$/;
 
 async function callTelegramApi(
   token: string,
   method: string,
-  body?: Record<string, unknown>
+  body?: Record<string, unknown>,
+  timeoutMs = 4500
 ): Promise<{ ok: boolean; result?: unknown; description?: string }> {
+  const cleanToken = token.trim();
+  if (!TELEGRAM_TOKEN_PATTERN.test(cleanToken)) {
+    return { ok: false, description: 'Invalid Telegram Bot Token format. Expected format: 123456789:ABC...' };
+  }
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/${method}`, {
+    // Keep ':' unencoded inside Telegram bot tokens; Telegram rejects %3A with 404/401
+    const res = await fetch(`https://api.telegram.org/bot${cleanToken}/${method}`, {
       method: body ? 'POST' : 'GET',
       headers: body ? { 'Content-Type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
-    const json = (await res.json()) as { ok: boolean; result?: unknown; description?: string };
-    return json;
+    const text = await res.text();
+    if (!text) {
+      return { ok: res.ok, description: res.ok ? undefined : `Telegram HTTP ${res.status}` };
+    }
+    try {
+      const json = JSON.parse(text) as { ok: boolean; result?: unknown; description?: string };
+      return json;
+    } catch {
+      return { ok: false, description: `Telegram returned non-JSON response (HTTP ${res.status}).` };
+    }
   } catch (err) {
     return { ok: false, description: err instanceof Error ? err.message : 'Telegram network error' };
   } finally {
@@ -420,7 +450,15 @@ function resolveChatTargets(
 
 export function createApiApp() {
   const app = express();
-  app.use(express.json({ limit: '512kb' }));
+  const jsonParser = express.json({ limit: '512kb' });
+  app.use((req, res, next) => {
+    // On Vercel serverless runtimes, req.body may already be parsed before hitting Express
+    if (req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0) {
+      next();
+      return;
+    }
+    jsonParser(req, res, next);
+  });
 
   // Start background ticking on long-running Node servers; serverless runs live ticks on demand
   if (!process.env.VERCEL) {
@@ -502,7 +540,7 @@ export function createApiApp() {
     });
   });
 
-  app.post('/api/telegram/config', requireAdmin, async (req, res) => {
+  app.post('/api/telegram/config', requireAdmin, asyncRoute(async (req, res) => {
     const parsed = TelegramConfigSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid Telegram configuration payload.' });
@@ -542,9 +580,9 @@ export function createApiApp() {
       botConnected,
       envManaged: Boolean(process.env.TELEGRAM_BOT_TOKEN),
     });
-  });
+  }));
 
-  app.post('/api/telegram/test', requireAdmin, async (req, res) => {
+  app.post('/api/telegram/test', requireAdmin, asyncRoute(async (req, res) => {
     const candidateToken = resolveAdminToken(req.body?.botToken);
     const targetChatId =
       typeof req.body?.chatId === 'string' && req.body.chatId.trim().length > 0
@@ -588,9 +626,9 @@ export function createApiApp() {
       messageSent,
       sendError: sendError || undefined,
     });
-  });
+  }));
 
-  app.post('/api/telegram/broadcast', requireAdmin, async (req, res) => {
+  app.post('/api/telegram/broadcast', requireAdmin, asyncRoute(async (req, res) => {
     const parsed = TelegramBroadcastSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid broadcast payload.' });
@@ -639,9 +677,9 @@ export function createApiApp() {
       results,
       mode: 'live',
     });
-  });
+  }));
 
-  app.post('/api/telegram/set-webhook', requireAdmin, async (req, res) => {
+  app.post('/api/telegram/set-webhook', requireAdmin, asyncRoute(async (req, res) => {
     const url = typeof req.body?.webhookUrl === 'string' ? req.body.webhookUrl.trim() : '';
     if (!url || !url.startsWith('https://')) {
       res.status(400).json({ error: 'Webhook URL must use HTTPS.' });
@@ -652,9 +690,13 @@ export function createApiApp() {
       res.status(400).json({ error: 'Save a Telegram Bot Token first.' });
       return;
     }
+    if (!TELEGRAM_TOKEN_PATTERN.test(activeToken.trim())) {
+      res.status(400).json({ error: 'Invalid Telegram Bot Token format. Expected format: 123456789:ABC...' });
+      return;
+    }
 
     // Store in memory for non-serverless runtimes
-    telegramConfig.botToken = activeToken;
+    telegramConfig.botToken = activeToken.trim();
     const secretToUse = process.env.TELEGRAM_WEBHOOK_SECRET || telegramConfig.webhookSecret || '';
     const webhookBody: Record<string, unknown> = {
       url,
@@ -664,45 +706,62 @@ export function createApiApp() {
       webhookBody.secret_token = secretToUse;
     }
 
-    const apiRes = await callTelegramApi(activeToken, 'setWebhook', webhookBody);
+    const apiRes = await callTelegramApi(activeToken, 'setWebhook', webhookBody, 4500);
     if (!apiRes.ok) {
-      res.status(400).json({ error: apiRes.description || 'Failed to register webhook.' });
+      res.status(400).json({ error: apiRes.description || 'Failed to register webhook with Telegram.' });
       return;
     }
     telegramConfig.webhookUrl = url;
 
-    await callTelegramApi(activeToken, 'setMyCommands', {
-      commands: [
-        { command: 'start', description: 'Open main signal menu' },
-        { command: 'all', description: 'Show all 18 market buttons' },
-        { command: 'forex', description: 'Show all Forex pairs' },
-        { command: 'commodities', description: 'Show all Commodities pairs' },
-        { command: 'crypto', description: 'Show all Crypto pairs' },
-        { command: 'summary', description: 'Live BUY/SELL summary' },
-      ],
-    });
-
     const targets = resolveChatTargets('both', req.body?.defaultChatId, req.body?.vipChatId);
-    let menuDeliveredCount = 0;
-    for (const chatId of targets) {
-      const sent = await callTelegramApi(activeToken, 'sendMessage', {
-        chat_id: chatId,
-        text: 'MERIDIAN SIGNAL DESK — All 18 Market Buttons Ready\n\nTap any pair below to receive live BUY / SELL signals, Entry, Stop Loss, and Take Profit targets:',
-        reply_markup: buildAllPairsKeyboard(),
-      });
-      if (sent.ok) menuDeliveredCount += 1;
-    }
+
+    // Run commands registration + initial 18-button menu push in parallel to stay within serverless timeouts
+    const commandsTask = callTelegramApi(
+      activeToken,
+      'setMyCommands',
+      {
+        commands: [
+          { command: 'start', description: 'Open main signal menu' },
+          { command: 'all', description: 'Show all 18 market buttons' },
+          { command: 'forex', description: 'Show all Forex pairs' },
+          { command: 'commodities', description: 'Show all Commodities pairs' },
+          { command: 'crypto', description: 'Show all Crypto pairs' },
+          { command: 'summary', description: 'Live BUY/SELL summary' },
+        ],
+      },
+      3500
+    );
+
+    const allPairsKeyboard = buildAllPairsKeyboard();
+    const menuTasks = targets.map((chatId) =>
+      callTelegramApi(
+        activeToken,
+        'sendMessage',
+        {
+          chat_id: chatId,
+          text: 'MERIDIAN SIGNAL DESK — All 18 Market Buttons Ready\n\nTap any pair below to receive live BUY / SELL signals, Entry, Stop Loss, and Take Profit targets:',
+          reply_markup: allPairsKeyboard,
+        },
+        3500
+      )
+    );
+
+    const [cmdResult, ...menuResults] = await Promise.allSettled([commandsTask, ...menuTasks]);
+    const commandsRegistered = cmdResult.status === 'fulfilled' && cmdResult.value.ok;
+    const menuDeliveredCount = menuResults.filter(
+      (r) => r.status === 'fulfilled' && r.value.ok
+    ).length;
 
     res.json({
       ok: true,
       webhookUrl: url,
       menuDeliveredCount,
-      commandsRegistered: true,
+      commandsRegistered,
       envManaged: Boolean(process.env.TELEGRAM_BOT_TOKEN),
     });
-  });
+  }));
 
-  app.post('/api/telegram/send-menu', requireAdmin, async (req, res) => {
+  app.post('/api/telegram/send-menu', requireAdmin, asyncRoute(async (req, res) => {
     const activeToken = resolveAdminToken(req.body?.botToken);
     if (!activeToken) {
       res.status(400).json({ error: 'Save a Telegram Bot Token first.' });
@@ -723,21 +782,27 @@ export function createApiApp() {
         : 'MERIDIAN SIGNAL DESK — All 18 Market Buttons\n\nTap any Forex, Commodities, or Crypto pair for real-time BUY / SELL signals:';
     const replyMarkup = mode === 'home' ? buildHomeKeyboard() : buildAllPairsKeyboard();
 
-    let deliveredCount = 0;
-    for (const chatId of targets) {
-      const sent = await callTelegramApi(activeToken, 'sendMessage', {
-        chat_id: chatId,
-        text,
-        reply_markup: replyMarkup,
-      });
-      if (sent.ok) deliveredCount += 1;
-    }
+    const sendResults = await Promise.allSettled(
+      targets.map((chatId) =>
+        callTelegramApi(
+          activeToken,
+          'sendMessage',
+          {
+            chat_id: chatId,
+            text,
+            reply_markup: replyMarkup,
+          },
+          4000
+        )
+      )
+    );
+    const deliveredCount = sendResults.filter((r) => r.status === 'fulfilled' && r.value.ok).length;
 
     res.json({ ok: deliveredCount > 0, deliveredCount });
-  });
+  }));
 
   // Public Telegram Bot API webhook endpoint
-  app.post('/api/telegram/webhook', async (req, res) => {
+  app.post('/api/telegram/webhook', asyncRoute(async (req, res) => {
     const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET || telegramConfig.webhookSecret;
     const providedSecret = req.headers['x-telegram-bot-api-secret-token'];
     const headerStr = Array.isArray(providedSecret) ? providedSecret[0] : providedSecret;
@@ -746,10 +811,16 @@ export function createApiApp() {
       return;
     }
 
-    res.status(200).json({ ok: true });
+    const isServerless = Boolean(process.env.VERCEL);
+    if (!isServerless) {
+      res.status(200).json({ ok: true });
+    }
 
     const token = process.env.TELEGRAM_BOT_TOKEN || telegramConfig.botToken;
-    if (!token) return;
+    if (!token) {
+      if (isServerless) res.status(200).json({ ok: true });
+      return;
+    }
 
     const update = req.body as {
       message?: { chat?: { id?: number | string }; text?: string };
@@ -849,11 +920,15 @@ export function createApiApp() {
       }
     } catch {
       // Keep webhook resilient
+    } finally {
+      if (isServerless && !res.headersSent) {
+        res.status(200).json({ ok: true });
+      }
     }
-  });
+  }));
 
   // Subscriber endpoint: send live pair signal directly to user's own chat ID
-  app.post('/api/telegram/send-user', requireAuth, async (req, res) => {
+  app.post('/api/telegram/send-user', requireAuth, asyncRoute(async (req, res) => {
     const parsed = SendUserSignalSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Valid Telegram Chat ID and market pair are required.' });
@@ -898,7 +973,7 @@ export function createApiApp() {
       return;
     }
     res.json({ ok: true, delivered: true, mode: 'live' });
-  });
+  }));
 
   // ---- Payment Gateways (Premium Subscriptions) ----
   app.get('/api/payments/config', (_req, res) => {
@@ -915,7 +990,7 @@ export function createApiApp() {
     });
   });
 
-  app.post('/api/payments/create-session', requireAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/payments/create-session', requireAuth, asyncRoute(async (req: AuthedRequest, res) => {
     const parsed = CreateCheckoutSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid subscription checkout parameters.' });
@@ -987,7 +1062,7 @@ export function createApiApp() {
             ? `Order ${referenceId} registered for $${amountUsd} USD via PayPal Express. Pending admin confirmation until PAYPAL_CLIENT_ID is configured.`
             : `Order ${referenceId} registered for $${amountUsd} USD via Stripe. Pending admin confirmation until STRIPE_SECRET_KEY is configured.`,
     });
-  });
+  }));
 
   // Always return structured JSON on unexpected API errors (never plain text/HTML)
   app.use('/api', (err: Error, _req: Request, res: Response, _next: NextFunction) => {
