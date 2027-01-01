@@ -1,15 +1,28 @@
 {
   "version": 2,
-  "buildCommand": "vite build",
+  "buildCommand": "vite build && npm run build:vercel-api",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.ts": {
+    "api/index.mjs": {
       "includeFiles": "firebase-applet-config.json"
     }
   },
   "headers": [
     {
-      "source": "/(.*)",
+      "source": "/index.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        },
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin-allow-popups"
+        }
+      ]
+    },
+    {
+      "source": "/((?!assets/|src/assets/).*)",
       "headers": [
         {
           "key": "Cross-Origin-Opener-Policy",

@@ -2,19 +2,16 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getAuth as getAdminAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { z } from 'zod';
 import { marketEngine } from './marketEngine.ts';
 import type { MarketCategory, PaymentGateway, BillingCycle } from '../types/trading.ts';
 
-function resolveFirebaseProjectId(): string {
+function resolveFirebaseWebApiKey(): string {
   const fromEnv =
-    process.env.FIREBASE_PROJECT_ID ||
-    process.env.GCLOUD_PROJECT ||
-    process.env.GOOGLE_CLOUD_PROJECT ||
+    process.env.FIREBASE_WEB_API_KEY ||
+    process.env.VITE_FIREBASE_API_KEY ||
     '';
-  if (fromEnv && fromEnv !== 'remixed-project-id') return fromEnv;
+  if (fromEnv) return fromEnv;
 
   const candidates = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
@@ -23,10 +20,8 @@ function resolveFirebaseProjectId(): string {
   for (const cfgPath of candidates) {
     try {
       if (fs.existsSync(cfgPath)) {
-        const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { projectId?: string };
-        if (raw.projectId && raw.projectId !== 'remixed-project-id') {
-          return raw.projectId;
-        }
+        const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { apiKey?: string };
+        if (raw.apiKey) return raw.apiKey;
       }
     } catch {
       // Continue checking fallback candidates
@@ -34,14 +29,6 @@ function resolveFirebaseProjectId(): string {
   }
   return '';
 }
-
-const firebaseProjectId = resolveFirebaseProjectId();
-const adminApp =
-  getApps().length > 0
-    ? getApp()
-    : firebaseProjectId
-      ? initializeApp({ projectId: firebaseProjectId })
-      : null;
 
 const ADMIN_EMAIL = 'muokltd@gmail.com';
 
@@ -76,8 +63,47 @@ const PLAN_PRICING: Record<'pro' | 'institutional', Record<BillingCycle, number>
   institutional: { monthly: 149, quarterly: 399, annual: 1390 },
 };
 
+interface VerifiedUser {
+  uid: string;
+  email: string;
+  email_verified: boolean;
+}
+
 interface AuthedRequest extends Request {
-  user?: DecodedIdToken;
+  user?: VerifiedUser;
+}
+
+async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedUser | null> {
+  const apiKey = resolveFirebaseWebApiKey();
+  if (!apiKey) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 7000);
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
+    };
+    const u = json.users?.[0];
+    if (!u?.localId || !u?.email) return null;
+    return {
+      uid: u.localId,
+      email: u.email,
+      email_verified: Boolean(u.emailVerified),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -87,17 +113,17 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     return;
   }
   const token = header.slice('Bearer '.length).trim();
-  if (!token || !adminApp) {
-    res.status(401).json({ error: 'Authentication service unavailable.' });
+  if (!token) {
+    res.status(401).json({ error: 'Authentication token missing.' });
     return;
   }
-  try {
-    const decoded = await getAdminAuth(adminApp).verifyIdToken(token);
-    req.user = decoded;
-    next();
-  } catch {
+  const decoded = await verifyFirebaseIdToken(token);
+  if (!decoded) {
     res.status(401).json({ error: 'Invalid or expired sign-in token.' });
+    return;
   }
+  req.user = decoded;
+  next();
 }
 
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -961,6 +987,14 @@ export function createApiApp() {
             ? `Order ${referenceId} registered for $${amountUsd} USD via PayPal Express. Pending admin confirmation until PAYPAL_CLIENT_ID is configured.`
             : `Order ${referenceId} registered for $${amountUsd} USD via Stripe. Pending admin confirmation until STRIPE_SECRET_KEY is configured.`,
     });
+  });
+
+  // Always return structured JSON on unexpected API errors (never plain text/HTML)
+  app.use('/api', (err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('API Error:', err?.message || err);
+    if (!res.headersSent) {
+      res.status(500).json({ error: err?.message || 'Internal server error.' });
+    }
   });
 
   return app;
