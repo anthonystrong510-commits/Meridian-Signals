@@ -27,8 +27,9 @@ import {
 } from '../lib/formatters';
 import { PriceChart } from './PriceChart';
 import { getAuthHeader } from '../lib/firebase';
-import { extractApiError, safeReadJson } from '../lib/http';
+import { extractApiError, fetchWithRetry, safeReadJson } from '../lib/http';
 import { updateUserPreferences } from '../lib/db';
+import deskHeroVisual from '../assets/images/desk_hero_visual_1798821075798.jpg';
 
 interface BotHubViewProps {
   markets: MarketInstrument[];
@@ -63,6 +64,7 @@ export function BotHubView({
   const [chatIdDraft, setChatIdDraft] = useState(userProfile?.telegramChatId || '');
   const [savingChatId, setSavingChatId] = useState(false);
   const [showChatLinkInput, setShowChatLinkInput] = useState(false);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
 
   const effectivePlan: SubscriptionPlan = isAdmin ? 'institutional' : userProfile?.plan || 'free';
   const isPremium = effectivePlan === 'pro' || effectivePlan === 'institutional';
@@ -117,7 +119,7 @@ export function BotHubView({
     setSendingTelegram(true);
     try {
       const headers = await getAuthHeader();
-      const res = await fetch('/api/telegram/send-user', {
+      const res = await fetchWithRetry('/api/telegram/send-user', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({ chatId: targetChatId, symbol: selected.symbol }),
@@ -165,12 +167,17 @@ export function BotHubView({
     <div className="space-y-6">
       {/* Compact Hero Banner for Bot Hub */}
       <div className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900">
-        <img
-          src="/src/assets/images/desk_hero_visual_1798821075798.jpg"
-          alt="Quantitative trading desk overlooking city skyline"
-          referrerPolicy="no-referrer"
-          className="absolute inset-0 h-full w-full object-cover opacity-35"
-        />
+        {!heroImgFailed ? (
+          <img
+            src={deskHeroVisual}
+            alt="Quantitative trading desk overlooking city skyline"
+            referrerPolicy="no-referrer"
+            onError={() => setHeroImgFailed(true)}
+            className="absolute inset-0 h-full w-full object-cover opacity-35"
+          />
+        ) : (
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_rgba(14,165,233,0.22),_transparent_60%),linear-gradient(135deg,#0B1120_0%,#111827_100%)]" />
+        )}
         <div className="absolute inset-0 bg-gradient-to-r from-[#0B1120]/95 via-[#0B1120]/82 to-[#0B1120]/40" />
         <div className="relative p-6 md:p-8 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="max-w-2xl">

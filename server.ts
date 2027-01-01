@@ -10,6 +10,11 @@ const __dirname = path.dirname(__filename);
 async function startServer() {
   const app = createApiApp();
 
+  app.use((_req, res, next) => {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    next();
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

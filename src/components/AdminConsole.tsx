@@ -54,7 +54,8 @@ import {
   updateSignalStatusAdmin,
 } from '../lib/db';
 import { getAuthHeader } from '../lib/firebase';
-import { extractApiError, safeReadJson } from '../lib/http';
+import { extractApiError, fetchWithRetry, safeReadJson } from '../lib/http';
+import adminAvatar from '../assets/images/admin_avatar_1798821076961.jpg';
 import {
   DEFAULT_SIGNAL_TEMPLATE,
   formatPrice,
@@ -131,6 +132,7 @@ export function AdminConsole({
   const [testingBot, setTestingBot] = useState(false);
   const [settingWebhook, setSettingWebhook] = useState(false);
   const [sendingMenu, setSendingMenu] = useState(false);
+  const [avatarImgFailed, setAvatarImgFailed] = useState(false);
 
   // Users directory state
   const [users, setUsers] = useState<UserProfile[]>([]);
@@ -171,7 +173,7 @@ export function AdminConsole({
       }
       try {
         const headers = await getAuthHeader();
-        const res = await fetch('/api/telegram/status', { headers });
+        const res = await fetchWithRetry('/api/telegram/status', { headers });
         if (res.ok && active) {
           const { data: st } = await safeReadJson<{
             tokenPreview?: string;
@@ -224,7 +226,7 @@ export function AdminConsole({
     setSavingBot(true);
     try {
       const headers = await getAuthHeader();
-      const syncRes = await fetch('/api/telegram/config', {
+      const syncRes = await fetchWithRetry('/api/telegram/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
@@ -272,7 +274,7 @@ export function AdminConsole({
     setTestingBot(true);
     try {
       const headers = await getAuthHeader();
-      const res = await fetch('/api/telegram/test', {
+      const res = await fetchWithRetry('/api/telegram/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
@@ -316,7 +318,7 @@ export function AdminConsole({
     setSettingWebhook(true);
     try {
       const headers = await getAuthHeader();
-      const res = await fetch('/api/telegram/set-webhook', {
+      const res = await fetchWithRetry('/api/telegram/set-webhook', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
@@ -355,7 +357,7 @@ export function AdminConsole({
     setSendingMenu(true);
     try {
       const headers = await getAuthHeader();
-      const res = await fetch('/api/telegram/send-menu', {
+      const res = await fetchWithRetry('/api/telegram/send-menu', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
@@ -603,12 +605,19 @@ export function AdminConsole({
         </button>
 
         <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-2.5 px-2'} py-1`}>
-          <img
-            src="/src/assets/images/admin_avatar_1798821076961.jpg"
-            alt="Administrator profile"
-            referrerPolicy="no-referrer"
-            className="w-8 h-8 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
-          />
+          {!avatarImgFailed ? (
+            <img
+              src={adminAvatar}
+              alt="Administrator profile"
+              referrerPolicy="no-referrer"
+              onError={() => setAvatarImgFailed(true)}
+              className="w-8 h-8 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-full shrink-0 border border-slate-200 dark:border-slate-700 bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center text-[11px] font-semibold">
+              AD
+            </div>
+          )}
           {!sidebarCollapsed && (
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
