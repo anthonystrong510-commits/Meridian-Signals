@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "buildCommand": "vite build && npm run build:vercel-api",
+  "buildCommand": "vite build",
   "outputDirectory": "dist",
   "headers": [
     {
