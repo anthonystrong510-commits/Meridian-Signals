@@ -2,11 +2,6 @@
   "version": 2,
   "buildCommand": "vite build && npm run build:vercel-api",
   "outputDirectory": "dist",
-  "functions": {
-    "api/index.mjs": {
-      "includeFiles": "firebase-applet-config.json"
-    }
-  },
   "headers": [
     {
       "source": "/index.html",

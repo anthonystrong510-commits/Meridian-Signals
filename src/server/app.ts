@@ -1,33 +1,17 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
-import fs from 'fs';
-import path from 'path';
 import crypto from 'crypto';
 import { z } from 'zod';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { marketEngine } from './marketEngine.ts';
 import type { MarketCategory, PaymentGateway, BillingCycle } from '../types/trading.ts';
 
 function resolveFirebaseWebApiKey(): string {
-  const fromEnv =
+  return (
     process.env.FIREBASE_WEB_API_KEY ||
     process.env.VITE_FIREBASE_API_KEY ||
-    '';
-  if (fromEnv) return fromEnv;
-
-  const candidates = [
-    path.resolve(process.cwd(), 'firebase-applet-config.json'),
-    path.resolve(process.cwd(), '..', 'firebase-applet-config.json'),
-  ];
-  for (const cfgPath of candidates) {
-    try {
-      if (fs.existsSync(cfgPath)) {
-        const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { apiKey?: string };
-        if (raw.apiKey) return raw.apiKey;
-      }
-    } catch {
-      // Continue checking fallback candidates
-    }
-  }
-  return '';
+    firebaseConfig.apiKey ||
+    ''
+  );
 }
 
 const ADMIN_EMAIL = 'muokltd@gmail.com';
