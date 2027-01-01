@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { LogOut, Moon, Sun } from 'lucide-react';
-import {
-  ADMIN_EMAIL,
-  auth,
-  signInWithGoogle,
-  signOutUser,
-  testConnection,
-} from './lib/firebase';
+import { ADMIN_EMAIL, auth, signInWithGoogle, signOutUser, testConnection } from './lib/firebase';
+import { safeReadJson } from './lib/http';
+import { MarketEngine } from './server/marketEngine';
 import {
   ensureUserProfile,
   listAlertRules,
@@ -43,8 +39,14 @@ function AppShell() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
 
+  const localEngineRef = useRef<MarketEngine | null>(null);
+  if (!localEngineRef.current) {
+    localEngineRef.current = new MarketEngine();
+  }
   const [view, setView] = useState<MainView>('bot');
-  const [markets, setMarkets] = useState<MarketInstrument[]>([]);
+  const [markets, setMarkets] = useState<MarketInstrument[]>(() =>
+    localEngineRef.current ? localEngineRef.current.getAllMarkets() : []
+  );
   const [signals, setSignals] = useState<SignalRecord[]>([]);
   const [alertRules, setAlertRules] = useState<AlertRule[]>([]);
   const [campaigns, setCampaigns] = useState<PushCampaign[]>([]);
@@ -188,11 +190,15 @@ function AppShell() {
     void refreshPayments();
   }, [authReady, firebaseUser, refreshAlerts, refreshCampaigns, refreshPayments]);
 
-  // Real-time SSE market stream
+  // Real-time market sync: /api/markets + SSE (with automatic serverless polling & local fallback)
   useEffect(() => {
     let active = true;
+    let eventSource: EventSource | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let apiAvailable = false;
+
     const applySnapshot = (nextMarkets: MarketInstrument[]) => {
-      if (!active || !Array.isArray(nextMarkets)) return;
+      if (!active || !Array.isArray(nextMarkets) || nextMarkets.length === 0) return;
       setMarkets(nextMarkets);
 
       // Evaluate user alert rules on live signal shifts
@@ -228,28 +234,69 @@ function AppShell() {
       prevActionsRef.current = newMap;
     };
 
-    // Initial HTTP load for fast paint
-    fetch('/api/markets')
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.markets) applySnapshot(d.markets as MarketInstrument[]);
-      })
-      .catch(() => {});
-
-    // Live SSE stream
-    const es = new EventSource('/api/markets/stream');
-    es.onmessage = (event) => {
-      try {
-        const parsed = JSON.parse(event.data) as { markets?: MarketInstrument[] };
-        if (parsed.markets) applySnapshot(parsed.markets);
-      } catch {
-        // Skip malformed chunk
-      }
+    const startPollingOrLocalTick = () => {
+      if (pollTimer) return;
+      pollTimer = setInterval(async () => {
+        if (!active) return;
+        if (apiAvailable) {
+          try {
+            const res = await fetch('/api/markets');
+            if (res.ok) {
+              const { data } = await safeReadJson<{ markets?: MarketInstrument[] }>(res);
+              if (data?.markets && data.markets.length > 0) {
+                applySnapshot(data.markets);
+                return;
+              }
+            }
+          } catch {
+            // Fall through to local tick so UI remains smooth
+          }
+        }
+        if (localEngineRef.current) {
+          applySnapshot(localEngineRef.current.stepLocalTick());
+        }
+      }, 4000);
     };
+
+    const boot = async () => {
+      try {
+        const res = await fetch('/api/markets');
+        if (res.ok) {
+          const { data } = await safeReadJson<{ markets?: MarketInstrument[] }>(res);
+          if (data?.markets && data.markets.length > 0) {
+            apiAvailable = true;
+            applySnapshot(data.markets);
+            // Open SSE stream only when backend /api/markets is live and returns valid JSON
+            eventSource = new EventSource('/api/markets/stream');
+            eventSource.onmessage = (event) => {
+              try {
+                const parsed = JSON.parse(event.data) as { markets?: MarketInstrument[] };
+                if (parsed.markets) applySnapshot(parsed.markets);
+              } catch {
+                // Skip malformed chunk
+              }
+            };
+            eventSource.onerror = () => {
+              // Serverless environments close SSE after 1 snapshot — switch cleanly to polling
+              eventSource?.close();
+              eventSource = null;
+              startPollingOrLocalTick();
+            };
+            return;
+          }
+        }
+      } catch {
+        // Offline or network changed — keep local 18-pair feed ticking cleanly
+      }
+      startPollingOrLocalTick();
+    };
+
+    void boot();
 
     return () => {
       active = false;
-      es.close();
+      eventSource?.close();
+      if (pollTimer) clearInterval(pollTimer);
     };
   }, [pushToast]);
 

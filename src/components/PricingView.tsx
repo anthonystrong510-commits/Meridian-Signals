@@ -3,6 +3,7 @@ import { Check, CreditCard, ShieldCheck, Wallet } from 'lucide-react';
 import { BillingCycle, PaymentGateway, PaymentRecord, UserProfile } from '../types/trading';
 import { formatUsd, timeAgo } from '../lib/formatters';
 import { getAuthHeader } from '../lib/firebase';
+import { extractApiError, safeReadJson } from '../lib/http';
 import { createPaymentIntentRecord } from '../lib/db';
 
 interface PricingViewProps {
@@ -43,9 +44,12 @@ export function PricingView({
 
   useEffect(() => {
     fetch('/api/payments/config')
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.gateways) setGatewayConfig(d.gateways);
+      .then(async (r) => {
+        if (!r.ok) return;
+        const { data } = await safeReadJson<{
+          gateways?: { stripe: boolean; paypal: boolean; crypto: boolean };
+        }>(r);
+        if (data?.gateways) setGatewayConfig(data.gateways);
       })
       .catch(() => {});
   }, []);
@@ -65,7 +69,7 @@ export function PricingView({
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({ plan: selectedPlan, billingCycle, gateway }),
       });
-      const data = (await res.json()) as {
+      const { data, rawText } = await safeReadJson<{
         ok?: boolean;
         mode?: string;
         referenceId?: string;
@@ -73,9 +77,12 @@ export function PricingView({
         instructions?: string;
         checkoutUrl?: string;
         error?: string;
-      };
-      if (!res.ok || !data.referenceId) {
-        onNotify('Checkout error', data.error || 'Could not initialize payment session.');
+      }>(res);
+      if (!res.ok || !data?.referenceId) {
+        onNotify(
+          'Checkout error',
+          extractApiError(res, data, rawText, 'Could not initialize payment session.')
+        );
         return;
       }
 

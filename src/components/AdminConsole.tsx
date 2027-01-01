@@ -54,6 +54,7 @@ import {
   updateSignalStatusAdmin,
 } from '../lib/db';
 import { getAuthHeader } from '../lib/firebase';
+import { extractApiError, safeReadJson } from '../lib/http';
 import {
   DEFAULT_SIGNAL_TEMPLATE,
   formatPrice,
@@ -172,23 +173,25 @@ export function AdminConsole({
         const headers = await getAuthHeader();
         const res = await fetch('/api/telegram/status', { headers });
         if (res.ok && active) {
-          const st = (await res.json()) as {
+          const { data: st } = await safeReadJson<{
             tokenPreview?: string;
             botUsername?: string;
             botConnected?: boolean;
             defaultChatId?: string;
             vipChatId?: string;
             webhookUrl?: string;
-          };
-          setServerTokenPreview(st.tokenPreview || '');
-          setBotConfig((prev) => ({
-            ...prev,
-            botUsername: st.botUsername || prev.botUsername,
-            botConnected: Boolean(st.botConnected || prev.botConnected),
-            defaultChatId: prev.defaultChatId || st.defaultChatId || '',
-            vipChatId: prev.vipChatId || st.vipChatId || '',
-            webhookUrl: prev.webhookUrl || st.webhookUrl || '',
-          }));
+          }>(res);
+          if (st) {
+            setServerTokenPreview(st.tokenPreview || '');
+            setBotConfig((prev) => ({
+              ...prev,
+              botUsername: st.botUsername || prev.botUsername,
+              botConnected: Boolean(st.botConnected || prev.botConnected),
+              defaultChatId: prev.defaultChatId || st.defaultChatId || '',
+              vipChatId: prev.vipChatId || st.vipChatId || '',
+              webhookUrl: prev.webhookUrl || st.webhookUrl || '',
+            }));
+          }
         }
       } catch {
         // Server sync optional on initial paint
@@ -231,25 +234,33 @@ export function AdminConsole({
           webhookUrl: botConfig.webhookUrl,
         }),
       });
-      const syncData = (await syncRes.json()) as {
+      const { data: syncData, rawText } = await safeReadJson<{
         tokenPreview?: string;
         botUsername?: string;
         botConnected?: boolean;
-      };
+        error?: string;
+      }>(syncRes);
       const nextCfg: BotConfig = {
         ...botConfig,
-        botUsername: syncData.botUsername || botConfig.botUsername,
-        botConnected: Boolean(syncData.botConnected),
+        botUsername: syncData?.botUsername || botConfig.botUsername,
+        botConnected: Boolean(syncData?.botConnected),
       };
       await saveBotConfigAdmin(adminUid, nextCfg);
       setBotConfig(nextCfg);
-      if (syncData.tokenPreview) setServerTokenPreview(syncData.tokenPreview);
-      onNotify(
-        'Bot configuration saved',
-        nextCfg.botConnected
-          ? `Connected as @${nextCfg.botUsername || 'telegram_bot'}.`
-          : 'Configuration stored securely. Run Test Connection to verify token.'
-      );
+      if (syncData?.tokenPreview) setServerTokenPreview(syncData.tokenPreview);
+      if (!syncRes.ok) {
+        onNotify(
+          'Saved to database only',
+          extractApiError(syncRes, syncData, rawText, 'API sync unavailable')
+        );
+      } else {
+        onNotify(
+          'Bot configuration saved',
+          nextCfg.botConnected
+            ? `Connected as @${nextCfg.botUsername || 'telegram_bot'}.`
+            : 'Configuration stored securely. Run Test Connection to verify token.'
+        );
+      }
     } catch {
       onNotify('Save failed', 'Check your Telegram Bot Token and try again.');
     } finally {
@@ -269,15 +280,18 @@ export function AdminConsole({
           chatId: botConfig.defaultChatId || undefined,
         }),
       });
-      const data = (await res.json()) as {
+      const { data, rawText } = await safeReadJson<{
         ok?: boolean;
         botUsername?: string;
         messageSent?: boolean;
         sendError?: string;
         error?: string;
-      };
-      if (!res.ok) {
-        onNotify('Connection failed', data.error || 'Telegram rejected the Bot Token.');
+      }>(res);
+      if (!res.ok || !data) {
+        onNotify(
+          'Connection failed',
+          extractApiError(res, data, rawText, 'Telegram rejected the Bot Token.')
+        );
         return;
       }
       setBotConfig((prev) => ({
@@ -305,23 +319,33 @@ export function AdminConsole({
       const res = await fetch('/api/telegram/set-webhook', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ webhookUrl: botConfig.webhookUrl }),
+        body: JSON.stringify({
+          webhookUrl: botConfig.webhookUrl,
+          botToken: botConfig.botToken || undefined,
+          defaultChatId: botConfig.defaultChatId || undefined,
+          vipChatId: botConfig.vipChatId || undefined,
+        }),
       });
-      const data = (await res.json()) as {
+      const { data, rawText } = await safeReadJson<{
         ok?: boolean;
         menuDeliveredCount?: number;
         commandsRegistered?: boolean;
         error?: string;
-      };
+      }>(res);
       if (!res.ok) {
-        onNotify('Webhook error', data.error || 'Could not register Telegram webhook.');
+        onNotify(
+          'Webhook error',
+          extractApiError(res, data, rawText, 'Could not register Telegram webhook.')
+        );
       } else {
         const extra =
-          data.menuDeliveredCount && data.menuDeliveredCount > 0
+          data?.menuDeliveredCount && data.menuDeliveredCount > 0
             ? ` All 18 market buttons sent to ${data.menuDeliveredCount} chat(s).`
             : ' Commands (/start, /all, /forex, /commodities, /crypto) and all 18 buttons are active.';
         onNotify('Webhook registered', `Updates routed to ${botConfig.webhookUrl}.${extra}`);
       }
+    } catch {
+      onNotify('Network error', 'Could not reach webhook registration endpoint.');
     } finally {
       setSettingWebhook(false);
     }
@@ -334,14 +358,25 @@ export function AdminConsole({
       const res = await fetch('/api/telegram/send-menu', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ mode: 'all', target: 'both' }),
+        body: JSON.stringify({
+          mode: 'all',
+          target: 'both',
+          botToken: botConfig.botToken || undefined,
+          defaultChatId: botConfig.defaultChatId || undefined,
+          vipChatId: botConfig.vipChatId || undefined,
+        }),
       });
-      const data = (await res.json()) as { deliveredCount?: number; error?: string };
+      const { data, rawText } = await safeReadJson<{ deliveredCount?: number; error?: string }>(res);
       if (!res.ok) {
-        onNotify('Menu push failed', data.error || 'Unable to send full button menu.');
+        onNotify(
+          'Menu push failed',
+          extractApiError(res, data, rawText, 'Unable to send full button menu.')
+        );
       } else {
-        onNotify('All buttons sent', `Delivered all 18 market buttons to ${data.deliveredCount || 1} chat(s).`);
+        onNotify('All buttons sent', `Delivered all 18 market buttons to ${data?.deliveredCount || 1} chat(s).`);
       }
+    } catch {
+      onNotify('Network error', 'Could not reach menu dispatch endpoint.');
     } finally {
       setSendingMenu(false);
     }
@@ -393,17 +428,20 @@ export function AdminConsole({
           target: composerTarget,
           includeMarketButtons: true,
           symbol: inst.symbol,
+          botToken: botConfig.botToken || undefined,
+          defaultChatId: botConfig.defaultChatId || undefined,
+          vipChatId: botConfig.vipChatId || undefined,
         }),
       });
-      const bData = (await bRes.json()) as { delivered?: boolean; message?: string };
+      const { data: bData } = await safeReadJson<{ delivered?: boolean; message?: string }>(bRes);
 
       playAlertSound('chime');
       onRefreshSignals();
       onNotify(
         `${inst.symbol} ${composerAction} published`,
-        bData.delivered
+        bData?.delivered
           ? `Saved and broadcast live to Telegram (${composerTarget}).`
-          : bData.message || 'Signal saved to desk feed.',
+          : bData?.message || 'Signal saved to desk feed.',
         composerAction,
         inst.market
       );
@@ -440,6 +478,9 @@ export function AdminConsole({
             text: `${campUrgency === 'urgent' ? '[URGENT] ' : ''}${campTitle.trim()}\n\n${campMessage.trim()}`,
             target: campAudience === 'premium' ? 'vip' : 'default',
             includeMarketButtons: true,
+            botToken: botConfig.botToken || undefined,
+            defaultChatId: botConfig.defaultChatId || undefined,
+            vipChatId: botConfig.vipChatId || undefined,
           }),
         });
       }

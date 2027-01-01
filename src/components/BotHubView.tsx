@@ -27,6 +27,7 @@ import {
 } from '../lib/formatters';
 import { PriceChart } from './PriceChart';
 import { getAuthHeader } from '../lib/firebase';
+import { extractApiError, safeReadJson } from '../lib/http';
 import { updateUserPreferences } from '../lib/db';
 
 interface BotHubViewProps {
@@ -121,13 +122,13 @@ export function BotHubView({
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({ chatId: targetChatId, symbol: selected.symbol }),
       });
-      const data = (await res.json()) as { ok?: boolean; delivered?: boolean; message?: string; error?: string };
+      const { data, rawText } = await safeReadJson<{ ok?: boolean; delivered?: boolean; message?: string; error?: string }>(res);
       if (!res.ok) {
-        onNotify('Delivery failed', data.error || 'Unable to send Telegram signal.');
-      } else if (data.delivered) {
+        onNotify('Delivery failed', extractApiError(res, data, rawText, 'Unable to send Telegram signal.'));
+      } else if (data?.delivered) {
         onNotify('Sent to Telegram', `${selected.symbol} ${selected.action} signal delivered to chat ${targetChatId}.`, selected.action, selected.market);
       } else {
-        onNotify('Bot not connected yet', data.message || 'Use Copy Signal until the admin links a Bot Token.');
+        onNotify('Bot not connected yet', data?.message || 'Use Copy Signal until the admin links a Bot Token.');
       }
     } catch {
       onNotify('Network error', 'Could not reach the Telegram dispatch endpoint.');

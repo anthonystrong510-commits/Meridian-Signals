@@ -88,10 +88,10 @@ function formatHHMM(date: Date): string {
   return date.toISOString().slice(11, 16);
 }
 
-class MarketEngine {
+export class MarketEngine {
   private states = new Map<string, InternalState>();
-  private tickTimer: NodeJS.Timeout | null = null;
-  private fetchTimer: NodeJS.Timeout | null = null;
+  private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private fetchTimer: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<(markets: MarketInstrument[]) => void>();
 
   constructor() {
@@ -252,6 +252,11 @@ class MarketEngine {
     last.close = round(price, st.seed.decimals);
     last.high = round(Math.max(last.high, price), st.seed.decimals);
     last.low = round(Math.min(last.low, price), st.seed.decimals);
+  }
+
+  public stepLocalTick(): MarketInstrument[] {
+    this.stepPrices();
+    return this.getAllMarkets();
   }
 
   private stepPrices() {
