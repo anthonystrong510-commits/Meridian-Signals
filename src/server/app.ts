@@ -1048,6 +1048,13 @@ export function createApiApp() {
     });
   }));
 
+  // Return structured JSON for unmatched API routes instead of HTML
+  app.use('/api', (req: Request, res: Response) => {
+    res.status(404).json({
+      error: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+    });
+  });
+
   // Always return structured JSON on unexpected API errors (never plain text/HTML)
   app.use('/api', (err: Error, _req: Request, res: Response, _next: NextFunction) => {
     console.error('API Error:', err?.message || err);
